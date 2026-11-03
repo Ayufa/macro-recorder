@@ -72,12 +72,31 @@ class MacroAccessibilityService : AccessibilityService() {
     private var lastDeliveredDuration = 0L
     private var recScreen = Point()
 
-    // 再生
-    private var playing: Macro? = null
-    private var loopIndex = 0
-    private var stepIndex = 0
-    private var playToken = 0
-    private var cancelledCount = 0
+    // 再生（v0.11: PlaybackEngine に分離。絶対時刻スケジューリング）
+    private val engine by lazy {
+        PlaybackEngine(
+            handler = handler,
+            dispatch = { g, cb -> dispatchGesture(g, cb, handler) },
+            screenSize = { screenSize() },
+            listener = object : PlaybackEngine.Listener {
+                override fun onProgress() = updatePanel()
+                override fun onFinished(cancelledCount: Int) {
+                    if (state == State.PLAYING) state = State.IDLE
+                    updatePanel()
+                    toast(
+                        if (cancelledCount > 0) resources.getQuantityString(
+                            R.plurals.toast_finished_cancelled, cancelledCount, cancelledCount)
+                        else getString(R.string.toast_finished)
+                    )
+                }
+                override fun onDispatchFailed() {
+                    if (state == State.PLAYING) state = State.IDLE
+                    updatePanel()
+                    toast(getString(R.string.toast_dispatch_failed))
+                }
+            },
+        )
+    }
 
     private var nameDialog: View? = null
     private var lastLocales: android.os.LocaleList? = null
@@ -94,6 +113,15 @@ class MacroAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // v0.11: イベントは本当に購読しない。XML で accessibilityEventTypes を省略すると
+        // 全イベントが配信されてしまうため、ここで明示的に 0 にする（システムレビュー指摘 A）。
+        // dispatchGesture はイベント購読なしで動作する。
+        runCatching {
+            val info = serviceInfo
+            info.eventTypes = 0
+            info.notificationTimeout = 0
+            serviceInfo = info
+        }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         store = MacroStore(this)
         instance = this
@@ -494,7 +522,7 @@ class MacroAccessibilityService : AccessibilityService() {
                 State.RECORDING -> BubbleView.Mode.RECORDING
                 State.PLAYING -> BubbleView.Mode.PLAYING
             }
-            b.progress = playing?.let { m -> if (m.steps.isEmpty()) 0f else stepIndex.toFloat() / m.steps.size } ?: 0f
+            b.progress = engine.playing?.let { m -> if (m.steps.isEmpty()) 0f else engine.stepIndex.toFloat() / m.steps.size } ?: 0f
         }
         val rec = recButton ?: return
         when (state) {
@@ -519,9 +547,9 @@ class MacroAccessibilityService : AccessibilityService() {
             t.text = when (state) {
                 State.IDLE -> ""
                 State.RECORDING -> Texts.steps(this, recordedSteps.size)
-                State.PLAYING -> playing?.let {
+                State.PLAYING -> engine.playing?.let {
                     val total = if (it.repeatCount == 0) "∞" else it.repeatCount.toString()
-                    "${loopIndex + 1}/$total"
+                    "${engine.loopIndex + 1}/$total"
                 } ?: ""
             }
             t.visibility = if (state == State.IDLE) View.GONE else View.VISIBLE
@@ -583,37 +611,69 @@ class MacroAccessibilityService : AccessibilityService() {
         passThrough(step)
     }
 
-    /** 記録したジェスチャーを下のアプリへ届ける: オーバーレイを一時的にタッチ透過にして dispatchGesture */
+    // v0.11: パススルーのキュー。届け終わる前に次の操作を記録しても、順番に届ける。
+    // 以前は届けている間オーバーレイをタッチ透過にしていたため、その間に始めた操作を
+    // 記録できなかった。いまはキャプチャを止めず、注入したジェスチャーが自分に戻ってきたら
+    // InjectionMatcher で見分けて記録から外す（CaptureView.injectionProbe）。
+    private val passQueue = ArrayDeque<Step>()
+    private var passBusy = false
+    private var passToken = 0
+
+    /** 記録したジェスチャーを下のアプリへ届ける（キュー経由） */
     private fun passThrough(step: Step) {
+        passQueue.addLast(step)
+        pumpPassThrough()
+    }
+
+    private fun pumpPassThrough() {
+        if (passBusy) return
         val cv = capture ?: return
-        val lp = captureParams ?: return
-        cv.passThrough = true
-        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        runCatching { wm.updateViewLayout(cv, lp) }
-        val restore = Runnable {
-            val c = capture ?: return@Runnable
-            val p = captureParams ?: return@Runnable
-            p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            runCatching { wm.updateViewLayout(c, p) }
-            c.passThrough = false
-            c.clearTrail()
+        val step = passQueue.removeFirstOrNull() ?: run {
+            cv.passThrough = false
+            cv.clearTrail()
+            return
         }
-        // ウィンドウ設定の反映を少し待ってから送る
-        handler.postDelayed({
-            if (capture == null) return@postDelayed
-            val s = screenSize()
-            val g = GestureFactory.build(step, 1f, recScreen.x, recScreen.y, s.x, s.y)
-            if (g == null) { restore.run(); return@postDelayed }
-            val ok = dispatchGesture(g, object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) { handler.postDelayed(restore, 60) }
-                override fun onCancelled(gestureDescription: GestureDescription?) { handler.postDelayed(restore, 60) }
-            }, handler)
-            if (!ok) restore.run()
-        }, PASS_THROUGH_DELAY_MS)
+        passBusy = true
+        cv.passThrough = true
+        val token = ++passToken
+        val s = screenSize()
+        val g = GestureFactory.build(step, 1f, recScreen.x, recScreen.y, s.x, s.y)
+        if (g == null) { finishPass(token); return }
+        // 注入の反響を見分ける材料: 各ストロークの開始点（現在の画面座標）と時刻の窓
+        val starts = step.strokes.mapNotNull { sk ->
+            sk.points.firstOrNull()?.let { p -> ReplayMath.scalePoint(p.x, p.y, recScreen.x, recScreen.y, s.x, s.y) }
+        }
+        val dispatchStart = SystemClock.uptimeMillis()
+        val windowEnd = dispatchStart + step.totalDurationMs + 1500L
+        cv.injectionProbe = { downTime, x, y ->
+            InjectionMatcher.isInjected(starts, dispatchStart, windowEnd, downTime, x, y)
+        }
+        val ok = dispatchGesture(g, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) { finishPass(token) }
+            override fun onCancelled(gestureDescription: GestureDescription?) { finishPass(token) }
+        }, handler)
+        // コールバックが来ない場合の保険（詰まらないように）
+        handler.postDelayed({ finishPass(token) }, step.totalDurationMs + 3000L)
+        if (!ok) finishPass(token)
+    }
+
+    private fun finishPass(token: Int) {
+        if (token != passToken || !passBusy) return
+        passBusy = false
+        capture?.injectionProbe = null
+        pumpPassThrough()
+    }
+
+    /** 記録停止時: 届け待ちを破棄する */
+    private fun resetPassThrough() {
+        passQueue.clear()
+        passToken++
+        passBusy = false
     }
 
     fun stopRecording() {
         if (state != State.RECORDING) return
+        resetPassThrough()
         removeView(capture); capture = null; captureParams = null
         state = State.IDLE
         updatePanel()
@@ -671,57 +731,16 @@ class MacroAccessibilityService : AccessibilityService() {
 
     fun play(macro: Macro, initialDelayMs: Long = 0L) {
         if (state == State.RECORDING) stopRecording()
-        if (state == State.PLAYING) stopPlayback()
         if (macro.steps.isEmpty()) { toast(getString(R.string.toast_empty_macro)); return }
         removeView(nameDialog); nameDialog = null
-        playing = macro; loopIndex = 0; stepIndex = 0; cancelledCount = 0
         state = State.PLAYING
-        val token = ++playToken
         updatePanel()
-        handler.postDelayed({ runStep(token) }, initialDelayMs)
-    }
-
-    private fun runStep(token: Int) {
-        if (token != playToken || state != State.PLAYING) return
-        val m = playing ?: return
-        if (stepIndex >= m.steps.size) {
-            loopIndex++
-            if (m.repeatCount in 1..loopIndex) { finishPlayback(); return }
-            stepIndex = 0
-            updatePanel()
-            handler.postDelayed({ runStep(token) }, ReplayMath.scaleTime(m.loopIntervalMs, m.speed))
-            return
-        }
-        val step = m.steps[stepIndex]
-        handler.postDelayed({
-            if (token != playToken || state != State.PLAYING) return@postDelayed
-            val s = screenSize()
-            val g = GestureFactory.build(step, m.speed, m.screenWidth, m.screenHeight, s.x, s.y)
-            if (g == null) { stepIndex++; runStep(token); return@postDelayed }
-            val ok = dispatchGesture(g, object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    stepIndex++; bubble?.let { updatePanel() }; runStep(token)
-                }
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    // 画面に触れた等で中断された場合も、次の操作へ進む
-                    cancelledCount++
-                    stepIndex++; runStep(token)
-                }
-            }, handler)
-            if (!ok) { toast(getString(R.string.toast_dispatch_failed)); stopPlayback() }
-        }, ReplayMath.scaleTime(step.delayMs, m.speed))
-    }
-
-    private fun finishPlayback() {
-        val c = cancelledCount
-        stopPlayback()
-        toast(if (c > 0) resources.getQuantityString(R.plurals.toast_finished_cancelled, c, c) else getString(R.string.toast_finished))
+        engine.play(macro, initialDelayMs)
     }
 
     fun stopPlayback() {
-        playToken++
-        handler.removeCallbacksAndMessages(null)
-        playing = null
+        // v0.11: エンジン側の世代トークンで無効化する（Handler の予約全消去はしない）
+        engine.stop()
         if (state == State.PLAYING) state = State.IDLE
         updatePanel()
     }
@@ -735,8 +754,6 @@ class MacroAccessibilityService : AccessibilityService() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     companion object {
-        private const val PASS_THROUGH_DELAY_MS = 40L
-
         @Volatile
         var instance: MacroAccessibilityService? = null
             private set

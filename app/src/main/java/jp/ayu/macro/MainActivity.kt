@@ -158,6 +158,13 @@ class MainActivity : Activity() {
             addView(ui.divider(), LinearLayout.LayoutParams(MATCH, dp(1).coerceAtLeast(1)).apply { marginStart = dp(64) })
             addView(settingsRow(R.drawable.ic_contrast, getString(R.string.theme),
                 getString(ThemeMode.nameRes(ThemeMode.current(this@MainActivity)))) { pickTheme() })
+            addView(ui.divider(), LinearLayout.LayoutParams(MATCH, dp(1).coerceAtLeast(1)).apply { marginStart = dp(64) })
+            // v0.11: マクロの書き出し / 読み込み（利用者が選んだファイルだけ。自動バックアップはしない）
+            addView(settingsRow(R.drawable.ic_export, getString(R.string.action_export),
+                getString(R.string.export_desc)) { exportMacros() })
+            addView(ui.divider(), LinearLayout.LayoutParams(MATCH, dp(1).coerceAtLeast(1)).apply { marginStart = dp(64) })
+            addView(settingsRow(R.drawable.ic_import, getString(R.string.action_import),
+                getString(R.string.import_desc)) { importMacros() })
         }, LinearLayout.LayoutParams(MATCH, WRAP))
 
         // プライバシー
@@ -283,8 +290,67 @@ class MainActivity : Activity() {
     private fun snack(msg: String, action: String? = null, onAction: (() -> Unit)? = null) =
         Snackbar.of(snackHost, ui).show(msg, action, onAction)
 
+    // ---------------- v0.11: マクロの書き出し / 読み込み（SAF、権限なし） ----------------
+    private fun exportMacros() {
+        if (store.list().isEmpty()) { snack(getString(R.string.toast_no_macros)); return }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "macros.json")
+        }
+        @Suppress("DEPRECATION") startActivityForResult(intent, REQ_EXPORT)
+    }
+
+    private fun importMacros() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+        }
+        @Suppress("DEPRECATION") startActivityForResult(intent, REQ_IMPORT)
+    }
+
+    @Deprecated("フレームワークのみで実装しているため startActivityForResult を使う")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (requestCode) {
+            REQ_EXPORT -> {
+                val macros = store.list()
+                val ok = runCatching {
+                    contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        out.write(MacroStore.exportJson(macros).toString(2).toByteArray(Charsets.UTF_8))
+                    } ?: error("no stream")
+                }.isSuccess
+                snack(if (ok) getString(R.string.toast_exported, macros.size) else getString(R.string.toast_export_failed))
+            }
+            REQ_IMPORT -> {
+                var imported = 0
+                val ok = runCatching {
+                    val text = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: error("no stream")
+                    val existing = store.list().map { it.id }.toHashSet()
+                    for (m in MacroStore.importJson(org.json.JSONObject(text))) {
+                        // id が衝突したら新しい id で取り込む（元のマクロを上書きしない）
+                        val mm = if (m.id in existing) m.copy(id = MacroStore.newId()) else m
+                        existing.add(mm.id)
+                        store.save(mm)
+                        imported++
+                    }
+                }.isSuccess
+                when {
+                    !ok -> snack(getString(R.string.toast_import_failed))
+                    imported == 0 -> snack(getString(R.string.toast_import_none))
+                    else -> { snack(getString(R.string.toast_imported, imported)); refresh() }
+                }
+            }
+        }
+    }
+
     /** 一度表示した行は、再描画のたびにアニメーションしない */
     private val seenRows = HashSet<String>()
+
+    /** v0.11: 壊れたファイルの通知を出しすぎないため、前回の件数を覚える */
+    private var lastBrokenCount = 0
 
     private fun appVersion(): String = runCatching {
         packageManager.getPackageInfo(packageName, 0).versionName ?: ""
@@ -640,6 +706,12 @@ class MainActivity : Activity() {
 
         listContainer.removeAllViews()
         val macros = store.list()
+        // v0.11: 読み込めないファイルは無言で消さず、件数が変わったときだけ知らせる
+        val brokenCount = store.brokenFiles().size
+        if (brokenCount != lastBrokenCount) {
+            lastBrokenCount = brokenCount
+            if (brokenCount > 0) snack(getString(R.string.broken_macro_notice, brokenCount))
+        }
         countView.text = entitlements.maxSavedMacros?.let { "%02d / %d".format(macros.size, it) } ?: "%02d".format(macros.size)
         refreshMonetization()
         if (macros.isEmpty()) {
@@ -908,6 +980,8 @@ class MainActivity : Activity() {
     companion object {
         const val ACTION_SHOW_PANEL = "jp.ayu.macro.action.SHOW_PANEL"
         const val ACTION_PLAY_SELECTED = "jp.ayu.macro.action.PLAY_SELECTED"
+        private const val REQ_EXPORT = 41
+        private const val REQ_IMPORT = 42
     }
 }
 

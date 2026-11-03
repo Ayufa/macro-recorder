@@ -32,6 +32,14 @@ class CaptureView(
     var passThrough = false
         set(v) { field = v; invalidate() }
 
+    /**
+     * v0.11: パススルーで注入したジェスチャーの反響を記録から外すための判定。
+     * サービスが注入中だけ設定する。(downTime, 画面 x, 画面 y) → 反響なら true。
+     */
+    var injectionProbe: ((downTime: Long, x: Float, y: Float) -> Boolean)? = null
+    /** 注入の反響として丸ごと無視している最中のジェスチャー */
+    private var ignoring = false
+
     private val borderPaint = Paint().apply {
         style = Paint.Style.STROKE; strokeWidth = 8f; color = Color.argb(200, 229, 57, 53)
     }
@@ -56,10 +64,19 @@ class CaptureView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (passThrough) return false
+        // v0.11: 注入の反響は記録しない（指を離すまで丸ごと無視）
+        if (ignoring) {
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) ignoring = false
+            return true
+        }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 getLocationOnScreen(loc)
+                val probe = injectionProbe
+                if (probe != null && probe(ev.downTime, ev.getX(0) + loc[0], ev.getY(0) + loc[1])) {
+                    ignoring = true
+                    return true
+                }
                 active.clear(); finished.clear(); trail.reset()
                 downTime = ev.eventTime
                 val b = Builder(0, ev.eventTime)
