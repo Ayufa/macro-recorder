@@ -157,6 +157,9 @@ class BottomSheet(private val activity: Activity) : Dialog(activity, R.style.App
         sheet = v
         setContentView(v)
         window?.apply {
+            // v0.12: シートと背景の暗転もジェスチャーバーの下（画面の端）まで広げる。
+            // 中の操作部品は padForNavigationBar の余白で安全な位置に置く
+            EdgeToEdge.apply(this)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             // v0.9: 大きい画面では幅 640dp までにして中央に（R3.4: M3 のボトムシートの最大幅）
             val sw = activity.resources.displayMetrics.widthPixels
@@ -188,11 +191,15 @@ class BottomSheet(private val activity: Activity) : Dialog(activity, R.style.App
         }
     }
 
-    /** v0.9: ナビゲーションバー分の下の余白（非推奨の systemWindowInsetBottom をやめる） */
+    /** v0.9: ナビゲーションバー分の下の余白（非推奨の systemWindowInsetBottom をやめる）
+     *  v0.12: キーボード（IME）が出ているときは、その分だけさらに持ち上げる */
     fun padForNavigationBar(v: View) {
         v.setOnApplyWindowInsetsListener { view, insets ->
             val bottom = if (android.os.Build.VERSION.SDK_INT >= 30)
-                insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+                maxOf(
+                    insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom,
+                    insets.getInsets(android.view.WindowInsets.Type.ime()).bottom,
+                )
             else @Suppress("DEPRECATION") insets.systemWindowInsetBottom.coerceAtMost(ui.dp(48))
             view.setPadding(0, 0, 0, bottom)
             insets

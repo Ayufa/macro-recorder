@@ -114,3 +114,32 @@ padding に上書きされて 0 になる Android の挙動だった（v0.10 以
 「background → padding」の順に直し、あわせて余白を広げた
 （ボタン左右 24dp・見た目の高さ 44dp、チップ 12dp × 6dp、選択チップ左右 16dp）。
 回帰テスト `PaddingRegressionTest` を追加し、全 27 件合格・lint エラー 0 でリリース。
+
+## v0.12 追補: Edge-to-Edge の正しい対応（2026-11-04）
+
+きっかけは Miyayu さん（@miyayu_jp）の X 投稿の資料「Edge-to-Edge とは？ 背景は端まで、
+重要なUIは安全な位置へ」（https://x.com/miyayu_jp/status/2107599089122845091）。
+資料の3分類（× 端を活かせていない / ⚠ Insets 未処理 / ✓ EdgeToEdge 対応）で監査した。
+
+### 監査結果（v0.11.0 時点）
+
+- メイン画面のインセット処理自体は v0.9 で入っていた（内容はバーの下までスクロールし、
+  余白は root 側で確保。スナックバーとシートもバー分を逃がしていた）。
+- ただし `setDecorFitsSystemWindows(false)` を **どこでも呼んでいなかった**。端まで描けていたのは
+  Android 15+（targetSdk 35+ で OS が強制）だけで、API 26〜34 ではテーマの透明バー指定だけが
+  生きて、内容はバー領域をよけて配置されていた = 資料の言う「端を活かせていない」状態。
+  端末が Galaxy（Android 17）なので表面化していなかった。
+- 旧 API 向けのバーの明暗切り替え（applySystemBarAppearance）が systemUiVisibility を
+  上書き代入していて、立てたはずのレイアウト系フラグを消す作りだった（今回の変更と同時に踏む）。
+- IME インセットは未処理。本文にテキスト入力は無いが、スナックバーがキーボードに重なる余地があった。
+
+### 対応（v0.12.0）
+
+- 共通ヘルパー `EdgeToEdge.apply(window)`: API 30+ は `setDecorFitsSystemWindows(false)`、
+  API 26〜29 は LAYOUT_STABLE / LAYOUT_HIDE_NAVIGATION / LAYOUT_FULLSCREEN。
+  MainActivity とボトムシートのウィンドウに適用（シートと暗転も端まで届く）。
+- applySystemBarAppearance の旧 API 分岐は明暗ビットだけを付け替えるよう変更し、フラグを保持。
+- メイン画面の下余白とシートの下余白は max(ナビゲーションバー, IME) に統一。
+- 検証: EdgeToEdgeTest（API 35 で decorFits が切れること、API 29 でフラグが立つこと）を追加。
+  実機（Galaxy / Android 17）では従来どおりの見た目であることの目視が最終確認。
+  API 26〜34 の実機は手元に SOV34（Android 8）があるので、必要ならそちらでも確認できる。

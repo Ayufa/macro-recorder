@@ -38,6 +38,9 @@ class MainActivity : Activity() {
     private lateinit var header: LinearLayout
     private var sysInsets = Bars(0, 0, 0, 0)
 
+    /** v0.12: キーボード表示時の下インセット（API 30+）。バーと大きい方を下余白にする */
+    private var imeBottom = 0
+
     /** システムバー / 切り欠きの幅（android.graphics.Insets は API 29+ なので自前で） */
     private data class Bars(val left: Int, val top: Int, val right: Int, val bottom: Int)
     private var planContainer: LinearLayout? = null
@@ -55,6 +58,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         store = MacroStore(this)
         ui = Ui(this)
+        // v0.12: Edge-to-Edge を全 API で有効にする（従来は Android 15+ の強制頼みで、
+        // それ未満ではバー領域をよけて描かれていた）。余白は下のインセットリスナーで確保する。
+        EdgeToEdge.apply(window)
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(ui.surface); clipToPadding = false }
         // 画面全体: 上にスクロール、下に広告枠（standard では常に非表示）。その上にスナックバーを重ねる
@@ -68,11 +74,14 @@ class MainActivity : Activity() {
         // v0.9: edge-to-edge（R3.7 / R3.8）。内容はシステムバーの下までスクロールし、余白は内側（root）でとる。
         // 横のバー / 切り欠きの分だけは外側でよける。
         snackHost.setOnApplyWindowInsetsListener { _, insets ->
-            sysInsets = if (Build.VERSION.SDK_INT >= 30) {
-                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).let { Bars(it.left, it.top, it.right, it.bottom) }
+            if (Build.VERSION.SDK_INT >= 30) {
+                sysInsets = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    .let { Bars(it.left, it.top, it.right, it.bottom) }
+                // v0.12: キーボード（IME）の分も見る。本文とスナックバーをキーボードの上へ逃がす
+                imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
             } else {
                 @Suppress("DEPRECATION")
-                Bars(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                sysInsets = Bars(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
                     insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
             }
             applyContentPadding()
@@ -227,11 +236,13 @@ class MainActivity : Activity() {
         val margin = if (resources.configuration.screenWidthDp >= 600) dp(24) else dp(16)
         val side = maxOf(margin, (w - dp(840)) / 2)
         val adShown = adContainer.visibility == View.VISIBLE
+        // v0.12: 下の安全な余白はバーとキーボードの大きい方（キーボード表示中はその上へ）
+        val bottomSafe = maxOf(sysInsets.bottom, imeBottom)
         snackHost.getChildAt(0)?.setPadding(sysInsets.left, 0, sysInsets.right, 0)
         adContainer.setPadding(0, 0, 0, if (adShown) sysInsets.bottom else 0)
-        root.setPadding(side, dp(24) + sysInsets.top, side, dp(28) + if (adShown) 0 else sysInsets.bottom)
-        // スナックバーはナビゲーションバー（と広告）の上に
-        snackHost.setPadding(sysInsets.left, 0, sysInsets.right, if (adShown) adContainer.height + sysInsets.bottom else sysInsets.bottom)
+        root.setPadding(side, dp(24) + sysInsets.top, side, dp(28) + if (adShown) 0 else bottomSafe)
+        // スナックバーはナビゲーションバー（と広告、キーボード）の上に
+        snackHost.setPadding(sysInsets.left, 0, sysInsets.right, if (adShown) adContainer.height + sysInsets.bottom else bottomSafe)
         if (::header.isInitialized) {
             (header.layoutParams as? LinearLayout.LayoutParams)?.let {
                 it.marginStart = -side; it.marginEnd = -side; it.topMargin = -(dp(24) + sysInsets.top)
@@ -280,8 +291,10 @@ class MainActivity : Activity() {
         } else {
             @Suppress("DEPRECATION")
             runCatching {
-                window.decorView.systemUiVisibility = if (night) 0 else
-                    (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
+                // v0.12: レイアウト系フラグ（EdgeToEdge.apply で立てた分）を消さないよう、明暗ビットだけを付け替える
+                val light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                val vis = window.decorView.systemUiVisibility
+                window.decorView.systemUiVisibility = if (night) vis and light.inv() else vis or light
             }
         }
     }
