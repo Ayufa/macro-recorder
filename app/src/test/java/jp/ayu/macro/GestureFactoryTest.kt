@@ -2,7 +2,6 @@ package jp.ayu.macro
 
 import android.accessibilityservice.GestureDescription
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,7 +9,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** v0.11: GestureFactory の上限処理と InjectionMatcher の判定 */
+/** GestureFactory の上限処理 */
 @RunWith(RobolectricTestRunner::class)
 class GestureFactoryTest {
 
@@ -39,19 +38,5 @@ class GestureFactoryTest {
         val s = g.getStroke(0)
         assertTrue("start+duration within max", s.startTime + s.duration <= maxDur)
         assertTrue("duration positive", s.duration >= 1)
-    }
-
-    @Test
-    fun injectionMatcher() {
-        val starts = listOf(100f to 200f, 300f to 400f)
-        // 窓の中・開始点の近く → 反響
-        assertTrue(InjectionMatcher.isInjected(starts, 1000, 3000, 1500, 105f, 195f))
-        // 時刻が窓の外
-        assertFalse(InjectionMatcher.isInjected(starts, 1000, 3000, 500, 100f, 200f))
-        assertFalse(InjectionMatcher.isInjected(starts, 1000, 3000, 3500, 100f, 200f))
-        // 場所が遠い（本物の別タッチ）
-        assertFalse(InjectionMatcher.isInjected(starts, 1000, 3000, 1500, 600f, 600f))
-        // 2本目の開始点でも一致する
-        assertTrue(InjectionMatcher.isInjected(starts, 1000, 3000, 2000, 300f, 400f))
     }
 }

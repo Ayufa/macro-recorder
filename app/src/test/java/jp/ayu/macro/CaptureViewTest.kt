@@ -9,7 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** v0.11: CaptureView のタッチ解析（単指・複数指・注入の反響の除外） */
+/** CaptureView のタッチ解析（単指・複数指） */
 @RunWith(RobolectricTestRunner::class)
 class CaptureViewTest {
 
@@ -40,30 +40,6 @@ class CaptureViewTest {
         assertEquals(1, r.calls[0].size)
         assertTrue(r.calls[0][0].points.size >= 2)
         assertEquals(100f, r.calls[0][0].points.first().x)
-    }
-
-    @Test @Config(sdk = [35])
-    fun injectedEchoIsIgnored() {
-        val r = Recorder()
-        r.view.injectionProbe = { _, x, y -> x == 100f && y == 200f }
-        r.view.dispatchTouchEvent(ev(1000, 1000, MotionEvent.ACTION_DOWN, 100f, 200f))
-        r.view.dispatchTouchEvent(ev(1000, 1100, MotionEvent.ACTION_UP, 100f, 200f))
-        assertEquals(0, r.calls.size)
-        // 反響の後は普通のタッチを記録できる
-        r.view.injectionProbe = null
-        r.view.dispatchTouchEvent(ev(2000, 2000, MotionEvent.ACTION_DOWN, 50f, 60f))
-        r.view.dispatchTouchEvent(ev(2000, 2100, MotionEvent.ACTION_UP, 50f, 60f))
-        assertEquals(1, r.calls.size)
-    }
-
-    @Test @Config(sdk = [35])
-    fun realTouchDuringInjectionIsCaptured() {
-        val r = Recorder()
-        // 注入の開始点 (100,200) と違う場所のタッチは本物として記録する
-        r.view.injectionProbe = { _, x, y -> x == 100f && y == 200f }
-        r.view.dispatchTouchEvent(ev(1000, 1000, MotionEvent.ACTION_DOWN, 500f, 600f))
-        r.view.dispatchTouchEvent(ev(1000, 1100, MotionEvent.ACTION_UP, 500f, 600f))
-        assertEquals(1, r.calls.size)
     }
 
     @Test @Config(sdk = [35])

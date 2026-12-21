@@ -611,10 +611,15 @@ class MacroAccessibilityService : AccessibilityService() {
         passThrough(step)
     }
 
-    // v0.11: パススルーのキュー。届け終わる前に次の操作を記録しても、順番に届ける。
-    // 以前は届けている間オーバーレイをタッチ透過にしていたため、その間に始めた操作を
-    // 記録できなかった。いまはキャプチャを止めず、注入したジェスチャーが自分に戻ってきたら
-    // InjectionMatcher で見分けて記録から外す（CaptureView.injectionProbe）。
+    // パススルーのキュー。届け終わる前に次の操作を記録しても、順番に届ける。
+    //
+    // 【v0.12.1 で方式を戻した理由】注入したジェスチャーは「その座標の一番上にある
+    // タッチ可能な窓」に届く。キャプチャ窓がタッチ可能のままだと注入は全部キャプチャ窓が
+    // 受け取ってしまい、下のアプリには何も届かない（v0.11〜v0.12.0 の不具合: 記録はされるが
+    // 端末のタッチが一切効かなくなった）。そのため届けている間だけキャプチャ窓を
+    // FLAG_NOT_TOUCHABLE にする（v0.10 以前の方式）。この間に始めた本物のタッチは
+    // 下のアプリへ直接届く（実行はされるが記録はされない）という割り切りが残る。
+    // 割り切りの窓を短くするため、固定の待ち時間はフラグ反映待ちの 50ms だけにする。
     private val passQueue = ArrayDeque<Step>()
     private var passBusy = false
     private var passToken = 0
@@ -625,10 +630,22 @@ class MacroAccessibilityService : AccessibilityService() {
         pumpPassThrough()
     }
 
+    /** キャプチャ窓のタッチ可否を切り替える（届けている間だけ透過にする） */
+    private fun setCaptureTouchable(touchable: Boolean) {
+        val cv = capture ?: return
+        val lp = captureParams ?: return
+        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val newFlags = if (touchable) lp.flags and flag.inv() else lp.flags or flag
+        if (newFlags == lp.flags) return
+        lp.flags = newFlags
+        if (cv.isAttachedToWindow) runCatching { wm.updateViewLayout(cv, lp) }
+    }
+
     private fun pumpPassThrough() {
         if (passBusy) return
         val cv = capture ?: return
         val step = passQueue.removeFirstOrNull() ?: run {
+            setCaptureTouchable(true)
             cv.passThrough = false
             cv.clearTrail()
             return
@@ -639,28 +656,24 @@ class MacroAccessibilityService : AccessibilityService() {
         val s = screenSize()
         val g = GestureFactory.build(step, 1f, recScreen.x, recScreen.y, s.x, s.y)
         if (g == null) { finishPass(token); return }
-        // 注入の反響を見分ける材料: 各ストロークの開始点（現在の画面座標）と時刻の窓
-        val starts = step.strokes.mapNotNull { sk ->
-            sk.points.firstOrNull()?.let { p -> ReplayMath.scalePoint(p.x, p.y, recScreen.x, recScreen.y, s.x, s.y) }
-        }
-        val dispatchStart = SystemClock.uptimeMillis()
-        val windowEnd = dispatchStart + step.totalDurationMs + 1500L
-        cv.injectionProbe = { downTime, x, y ->
-            InjectionMatcher.isInjected(starts, dispatchStart, windowEnd, downTime, x, y)
-        }
-        val ok = dispatchGesture(g, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) { finishPass(token) }
-            override fun onCancelled(gestureDescription: GestureDescription?) { finishPass(token) }
-        }, handler)
-        // コールバックが来ない場合の保険（詰まらないように）
-        handler.postDelayed({ finishPass(token) }, step.totalDurationMs + 3000L)
-        if (!ok) finishPass(token)
+        // キャプチャ窓をタッチ透過にしてから注入する（透過でないと注入が下のアプリに届かない）
+        setCaptureTouchable(false)
+        // フラグの反映が注入に間に合うよう、少しだけ待ってから注入する
+        handler.postDelayed({
+            if (token != passToken || !passBusy) return@postDelayed
+            val ok = dispatchGesture(g, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { finishPass(token) }
+                override fun onCancelled(gestureDescription: GestureDescription?) { finishPass(token) }
+            }, handler)
+            // コールバックが来ない場合の保険（詰まらないように）
+            handler.postDelayed({ finishPass(token) }, step.totalDurationMs + 3000L)
+            if (!ok) finishPass(token)
+        }, PASS_SETTLE_MS)
     }
 
     private fun finishPass(token: Int) {
         if (token != passToken || !passBusy) return
         passBusy = false
-        capture?.injectionProbe = null
         pumpPassThrough()
     }
 
@@ -669,6 +682,7 @@ class MacroAccessibilityService : AccessibilityService() {
         passQueue.clear()
         passToken++
         passBusy = false
+        setCaptureTouchable(true)
     }
 
     fun stopRecording() {
@@ -754,6 +768,9 @@ class MacroAccessibilityService : AccessibilityService() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     companion object {
+        /** パススルーでキャプチャ窓をタッチ透過にしてから注入するまでの反映待ち */
+        private const val PASS_SETTLE_MS = 50L
+
         @Volatile
         var instance: MacroAccessibilityService? = null
             private set
