@@ -36,6 +36,9 @@
     <string name="status_panel">Botones flotantes</string>
     <string name="status_panel_shown">Visibles</string>
     <string name="status_panel_hidden">Ocultos</string>
+    <string name="payapps_title">Al usar aplicaciones de pago</string>
+    <string name="payapps_body">Por seguridad, es posible que aplicaciones de pago como PayPay no funcionen mientras un servicio de accesibilidad esté activado; ese bloqueo es una protección de la propia aplicación de pago. Para usarlas, desactiva temporalmente «%1$s» en los ajustes de accesibilidad. Tus macros guardadas no se borrarán.</string>
+    <string name="payapps_action">Abrir ajustes de accesibilidad</string>
     <string name="action_show">Mostrar</string>
     <string name="action_app_info">Abrir información de la app (p. ej., permitir ajustes restringidos)</string>
     <string name="empty_title">Aún no hay macros</string>

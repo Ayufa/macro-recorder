@@ -26,8 +26,8 @@ android {
         applicationId = "jp.ayu.macro"
         minSdk = 26
         targetSdk = 37
-        versionCode = 15
-        versionName = "0.12.1"
+        versionCode = 16
+        versionName = "0.12.2"
     }
 
     buildFeatures {

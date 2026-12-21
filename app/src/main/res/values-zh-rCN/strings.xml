@@ -36,6 +36,9 @@
     <string name="status_panel">悬浮按钮</string>
     <string name="status_panel_shown">显示中</string>
     <string name="status_panel_hidden">已隐藏</string>
+    <string name="payapps_title">使用支付应用时</string>
+    <string name="payapps_body">出于安全原因，PayPay 等支付应用在无障碍服务开启时可能无法使用（这是支付应用自身的保护机制）。使用时，请在无障碍设置中暂时关闭“%1$s”。已保存的宏不会被删除。</string>
+    <string name="payapps_action">打开无障碍设置</string>
     <string name="action_show">显示</string>
     <string name="action_app_info">打开应用信息（如允许受限设置）</string>
     <string name="empty_title">还没有宏</string>

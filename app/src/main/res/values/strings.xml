@@ -44,6 +44,9 @@
     <string name="status_panel">Floating buttons</string>
     <string name="status_panel_shown">Showing</string>
     <string name="status_panel_hidden">Hidden</string>
+    <string name="payapps_title">Using payment apps</string>
+    <string name="payapps_body">For security, payment apps such as PayPay may not work while an accessibility service is on — that block is the payment app\'s own protection. To use one, temporarily turn off “%1$s” in Accessibility settings. Your saved macros are not deleted.</string>
+    <string name="payapps_action">Open Accessibility settings</string>
     <string name="action_show">Show</string>
     <string name="action_app_info">Open app info (e.g. allow restricted settings)</string>
     <string name="empty_title">No macros yet</string>

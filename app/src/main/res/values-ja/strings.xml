@@ -36,6 +36,9 @@
     <string name="status_panel">フローティングボタン</string>
     <string name="status_panel_shown">表示中</string>
     <string name="status_panel_hidden">非表示</string>
+    <string name="payapps_title">決済アプリを使うとき</string>
+    <string name="payapps_body">PayPay などの決済アプリは、安全対策のため、ユーザー補助がオンの間は使えないことがあります（決済アプリ側の仕組みです）。使うときは、ユーザー補助の設定で「%1$s」を一時的にオフにしてください。保存したマクロは消えません。</string>
+    <string name="payapps_action">ユーザー補助の設定を開く</string>
     <string name="action_show">表示</string>
     <string name="action_app_info">アプリ情報を開く（制限付き設定の許可など）</string>
     <string name="empty_title">まだマクロがありません</string>

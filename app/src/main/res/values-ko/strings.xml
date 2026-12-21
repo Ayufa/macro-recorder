@@ -36,6 +36,9 @@
     <string name="status_panel">플로팅 버튼</string>
     <string name="status_panel_shown">표시 중</string>
     <string name="status_panel_hidden">숨김</string>
+    <string name="payapps_title">결제 앱을 사용할 때</string>
+    <string name="payapps_body">PayPay 같은 결제 앱은 보안상의 이유로 접근성 서비스가 켜져 있는 동안 사용할 수 없는 경우가 있습니다(결제 앱 자체의 보호 기능입니다). 사용할 때는 접근성 설정에서 “%1$s”을(를) 일시적으로 꺼 주세요. 저장한 매크로는 삭제되지 않습니다.</string>
+    <string name="payapps_action">접근성 설정 열기</string>
     <string name="action_show">표시</string>
     <string name="action_app_info">앱 정보 열기(제한된 설정 허용 등)</string>
     <string name="empty_title">아직 매크로가 없습니다</string>

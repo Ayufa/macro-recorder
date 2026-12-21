@@ -419,9 +419,26 @@ class MainActivity : Activity() {
         Dialogs.show(this, getString(R.string.disclosure_title), getString(R.string.disclosure_message),
             iconId = R.drawable.ic_shield, confirmLabel = getString(R.string.disclosure_continue),
             cancelLabel = getString(R.string.not_now)) {
-            runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            openAccessibilitySettingsDirect()
             true
         }
+    }
+
+    /**
+     * ユーザー補助の設定を開く。端末が対応していれば、このアプリのサービス行が
+     * 目立つ位置に表示されるようフラグメント引数も渡す（対応しない端末では無視される）。
+     * v0.12.2: 決済アプリを使うために一時的にオフにするときも、同じ画面へすぐ行けるように。
+     * なお Android の仕様上、サービスをアプリ自身がオン/オフすることはできない。
+     */
+    private fun openAccessibilitySettingsDirect() {
+        val comp = android.content.ComponentName(this, MacroAccessibilityService::class.java).flattenToString()
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            putExtra(":settings:fragment_args_key", comp)
+            putExtra(":settings:show_fragment_args", android.os.Bundle().apply {
+                putString(":settings:fragment_args_key", comp)
+            })
+        }
+        runCatching { startActivity(intent) }
     }
 
     private fun pickLanguage() {
@@ -645,6 +662,22 @@ class MainActivity : Activity() {
                 },
                 live = shown,
             ))
+            // v0.12.2: 決済アプリ（PayPay 等）はユーザー補助がオンの間は使えないことがある。
+            // 決済アプリ側の安全対策で、アプリ側からは回避できないため、案内と
+            // 設定画面への直行ボタンだけを用意する（オフ/オンは本人が設定画面で行う）。
+            statusContainer.addView(ui.divider(), LinearLayout.LayoutParams(MATCH, dp(1)).apply {
+                topMargin = dp(4); marginStart = dp(16); marginEnd = dp(16)
+            })
+            val pay = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(12), dp(16), dp(8))
+            }
+            pay.addView(ui.text(getString(R.string.payapps_title), Ui.Type.TITLE_MEDIUM, ui.onSurface, medium = true))
+            pay.addView(ui.text(getString(R.string.payapps_body, getString(R.string.service_label)), Ui.Type.BODY_SMALL, ui.onSurfaceVariant),
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
+            pay.addView(ui.button(getString(R.string.payapps_action), Ui.BtnStyle.TONAL) { openAccessibilitySettingsDirect() },
+                LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(10) })
+            statusContainer.addView(pay)
         }
         if (statusContainer.childCount == 0) statusContainer.visibility = View.GONE else statusContainer.visibility = View.VISIBLE
     }

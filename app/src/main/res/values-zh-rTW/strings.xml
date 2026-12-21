@@ -36,6 +36,9 @@
     <string name="status_panel">浮動按鈕</string>
     <string name="status_panel_shown">顯示中</string>
     <string name="status_panel_hidden">已隱藏</string>
+    <string name="payapps_title">使用支付應用程式時</string>
+    <string name="payapps_body">基於安全原因，PayPay 等支付應用程式在無障礙服務開啟時可能無法使用（這是支付應用程式自身的保護機制）。使用時，請在無障礙設定中暫時關閉「%1$s」。已儲存的巨集不會被刪除。</string>
+    <string name="payapps_action">開啟無障礙設定</string>
     <string name="action_show">顯示</string>
     <string name="action_app_info">開啟應用程式資訊（如允許受限制的設定）</string>
     <string name="empty_title">還沒有巨集</string>
